@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Harlife - การผจญภัยของแก๊งบีเกิ้ล</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+        html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Prompt', sans-serif; background: #1e3a5f; }
+        /* Rich, punchy color grading on 3D canvas while keeping HUD crisp */
+        #game-canvas {
+            position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+            filter: contrast(1.18) saturate(1.30) brightness(0.93);
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.62);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.32);
+        }
+        .glass-light {
+            background: rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.34);
+        }
+        .btn-glow {
+            background: linear-gradient(135deg, #f59e0b, #ea580c);
+            box-shadow: 0 6px 24px rgba(234, 88, 12, 0.55);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn-glow:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 10px 30px rgba(234, 88, 12, 0.7); }
+        .btn-glow:active { transform: translateY(1px) scale(0.97); }
+        #joystick-zone {
+            width: 120px; height: 120px; border-radius: 50%;
+            background: rgba(15, 23, 42, 0.35);
+            border: 2px solid rgba(255, 255, 255, 0.45);
+            position: relative;
+        }
+        #joystick-knob {
+            width: 48px; height: 48px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.9);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+            position: absolute; top: 34px; left: 34px;
+            pointer-events: none;
+        }
+        #damage-flash {
+            pointer-events: none;
+            background: radial-gradient(circle, transparent 42%, rgba(220, 38, 38, 0.72) 100%);
+            opacity: 0;
+            transition: opacity 0.25s ease;
+        }
+        @keyframes pulseSoft {
+            0%, 100% { transform: translateX(-50%) scale(1); }
+            50% { transform: translateX(-50%) scale(1.05); }
+        }
+        .prompt-pulse { animation: pulseSoft 1.8s infinite ease-in-out; }
+    </style>
+</head>
+<body>
+    <!-- 3D WebGL Canvas & Damage Vignette -->
+    <canvas id="game-canvas"></canvas>
+    <div id="damage-flash" class="fixed inset-0 z-10"></div>
+
+    <!-- Error Fallback Overlay -->
+    <div id="error-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/95 p-6 text-center text-white">
+        <div class="glass max-w-md rounded-3xl p-8">
+            <div class="text-5xl mb-3">🐾</div>
+            <h2 class="text-2xl font-bold mb-2">ไม่สามารถโหลดกราฟิก 3D ได้</h2>
+            <p class="text-slate-300 text-sm mb-4" id="error-text">กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองรีเฟรชหน้าใหม่อีกครั้ง</p>
+            <button onclick="location.reload()" class="btn-glow text-white font-semibold px-6 py-2.5 rounded-full cursor-pointer">ลองอีกครั้ง</button>
+        </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden fixed inset-0 z-20 pointer-events-none">
+        <!-- Top Left: Zone, Health, Stamina & Pack -->
+        <div class="absolute top-3 left-3 flex flex-col gap-2 max-w-[62vw]">
+            <div class="glass rounded-2xl px-3.5 py-2 text-white flex items-center gap-3">
+                <span id="zone-icon" class="text-2xl">🏡</span>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2 text-[10px] uppercase tracking-wider text-amber-300 font-semibold leading-none">
+                        <span>พื้นที่ปัจจุบัน</span>
+                        <span id="time-badge" class="text-sky-200">☀️ กลางวัน</span>
+                    </div>
+                    <div id="zone-name" class="text-sm sm:text-base font-bold leading-tight truncate">หมู่บ้านจัดสรร</div>
+                </div>
+            </div>
+
+            <div class="glass rounded-xl px-3 py-2 text-white flex flex-col gap-1.5 w-52 sm:w-60">
+                <div class="flex items-center justify-between text-xs">
+                    <div id="hearts-display" class="tracking-widest text-sm">❤️❤️❤️</div>
+                    <div class="text-slate-200 font-semibold">⏱️ <span id="timer-display">0:00</span></div>
+                </div>
+                <div class="w-full h-2 bg-slate-900/80 rounded-full overflow-hidden border border-white/20">
+                    <div id="stamina-bar" class="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-75" style="width: 100%"></div>
+                </div>
+                <div class="flex justify-between text-[10px] text-slate-200 leading-none">
+                    <span>⚡ พลังวิ่ง (Stamina)</span>
+                    <span id="bark-cd-text" class="text-amber-300">📣 เห่าพร้อมใช้</span>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5">
+                <div class="glass rounded-xl px-2.5 py-1 text-white text-xs font-semibold flex items-center gap-1">
+                    <span>🧸</span> ของเล่น: <span id="toy-count" class="text-amber-300">0</span>/5
+                </div>
+                <div class="glass rounded-xl px-2.5 py-1 text-white text-xs font-semibold flex items-center gap-1">
+                    <span>🐶</span> ฝูง: <span id="dog-count" class="text-emerald-300">1</span>/4
+                </div>
+            </div>
+            <div id="pack-list" class="flex flex-wrap gap-1"></div>
+        </div>
+
+        <!-- Top Right: Controls & Minimap -->
+        <div class="absolute top-3 right-3 flex flex-col items-end gap-2">
+            <div class="flex items-center gap-1.5 pointer-events-auto">
+                <button id="btn-cam" class="glass rounded-xl p-2 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="สลับมุมกล้อง">🎥</button>
+                <button id="btn-bgm" class="glass rounded-xl p-2 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="เปิด/ปิดเพลงพื้นหลัง">🎵</button>
+                <button id="btn-sound" class="glass rounded-xl p-2 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="เปิด/ปิดเสียงเอฟเฟกต์">🔊</button>
+            </div>
+            <div class="glass rounded-2xl p-1.5">
+                <canvas id="minimap" width="136" height="136" class="rounded-xl block"></canvas>
+            </div>
+        </div>
+
+        <!-- Danger Alert & Toast -->
+        <div id="danger-banner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-red-600/95 border border-red-300/70 rounded-full px-4 py-1 text-white text-xs sm:text-sm font-bold shadow-lg animate-pulse z-30">
+            ⚠️ ยามกำลังไล่จับ! รีบวิ่งหนี!
+        </div>
+
+        <div id="toast" class="opacity-0 transition-opacity duration-300 fixed top-24 left-1/2 -translate-x-1/2 glass rounded-full px-5 py-2 text-white text-xs sm:text-sm font-semibold text-center max-w-[90vw] z-30"></div>
+
+        <!-- Context Prompt -->
+        <button id="context-prompt" class="hidden pointer-events-auto fixed bottom-36 left-1/2 -translate-x-1/2 btn-glow text-white font-bold px-6 py-2.5 rounded-full text-sm sm:text-base prompt-pulse cursor-pointer z-30">
+            กด E เพื่อโต้ตอบ
+        </button>
+
+        <!-- Desktop Hint -->
+        <div class="hidden md:flex fixed bottom-3 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-1.5 text-white/95 text-xs gap-3 items-center">
+            <span><b>WASD / ลูกศร</b> เดิน</span>
+            <span><b>Shift</b> วิ่ง</span>
+            <span><b>Space</b> กระโดด</span>
+            <span><b>B</b> เห่านำทาง</span>
+            <span><b>ลากเมาส์</b> หมุนกล้อง</span>
+        </div>
+
+        <!-- Mobile Controls -->
+        <div class="md:hidden fixed bottom-5 left-5 pointer-events-auto">
+            <div id="joystick-zone">
+                <div id="joystick-knob"></div>
+            </div>
+        </div>
+        <div class="md:hidden fixed bottom-5 right-5 flex flex-col gap-2.5 pointer-events-auto">
+            <div class="flex gap-2.5 justify-end">
+                <button id="btn-bark-m" class="glass rounded-full w-14 h-14 text-2xl text-white active:scale-90 transition flex items-center justify-center">📣</button>
+                <button id="btn-run-m" class="glass rounded-full w-14 h-14 text-sm font-bold text-white active:scale-90 transition flex items-center justify-center">วิ่ง</button>
+            </div>
+            <div class="flex justify-end">
+                <button id="btn-jump-m" class="btn-glow rounded-full w-16 h-16 text-sm font-bold text-white active:scale-90 transition flex items-center justify-center">กระโดด</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Start Overlay -->
+    <div id="start-overlay" class="fixed inset-0 z-30 flex flex-col items-center justify-between py-10 px-4 bg-gradient-to-b from-slate-950/30 via-transparent to-slate-950/55 pointer-events-auto">
+        <div class="text-center mt-4 drop-shadow-lg">
+            <div class="inline-block glass-light text-white text-xs font-semibold px-4 py-1 rounded-full mb-3 tracking-wide">
+                🐾 3D Open World Adventure
+            </div>
+            <h1 class="text-5xl sm:text-7xl font-bold text-white tracking-tight" style="text-shadow: 0 4px 20px rgba(0,0,0,0.55);">
+                Harlife
+            </h1>
+            <p class="text-white text-sm sm:text-lg font-medium mt-1" style="text-shadow: 0 2px 10px rgba(0,0,0,0.6);">
+                ช่วยเพื่อนบีเกิ้ลให้ครบ 4 ตัว หลบหลีกยามและอุปสรรค แล้วเก็บของเล่น 5 ชิ้นกลับบ้าน
+            </p>
+        </div>
+
+        <div class="flex flex-col items-center gap-4 mb-4">
+            <button id="btn-start" class="btn-glow text-white text-xl font-bold px-12 py-4 rounded-full cursor-pointer">
+                เริ่มผจญภัย 🐾
+            </button>
+            <div class="glass rounded-2xl px-5 py-3 text-white/95 text-xs sm:text-sm text-center max-w-lg leading-relaxed">
+                <b>ความท้าทาย:</b> ระวังรถในเมือง, ยามตรวจการ, บ่อโคลนในป่า, น้ำลึก และคลื่นพลังคริสตัลในถ้ำ! เก็บ <b>🦴 ขนมกระดูก</b> เพื่อฟื้น Stamina และหัวใจ
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-6 bg-slate-950/65 pointer-events-auto">
+        <div class="glass max-w-md w-full rounded-3xl p-8 text-center text-white border-red-400/40">
+            <div class="text-6xl mb-3">😵‍💫🐾</div>
+            <h2 class="text-3xl font-bold text-red-400 mb-2">หมดแรงแล้ว!</h2>
+            <p class="text-white/90 text-sm sm:text-base mb-6" id="gameover-reason">
+                Harmon ถูกจับหรือชนสิ่งกีดขวางจนหมดหัวใจ ลองวางแผนเส้นทางและเก็บขนมกระดูกเพิ่มพลังดูนะ
+            </p>
+            <button onclick="location.reload()" class="btn-glow text-white font-bold px-8 py-3 rounded-full cursor-pointer">
+                ลองใหม่อีกครั้ง 🐾
+            </button>
+        </div>
+    </div>
+
+    <!-- Victory Overlay -->
+    <div id="end-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-6 bg-slate-950/40 pointer-events-auto">
+        <div class="glass max-w-md w-full rounded-3xl p-8 text-center text-white">
+            <div class="text-6xl mb-2">🌙💤</div>
+            <div id="end-rank" class="inline-block bg-amber-500/25 border border-amber-300/60 text-amber-300 font-bold text-sm px-4 py-1 rounded-full mb-2">RANK S</div>
+            <h2 class="text-3xl font-bold text-amber-300 mb-2">ฝันดีนะแก๊งบีเกิ้ล!</h2>
+            <p class="text-white/95 text-sm mb-5">
+                Harmon, Harper, Harvard และ Harleigh ฝ่าฟันทุกอุปสรรค เก็บของเล่นครบ 5 ชิ้น และกลับมานอนอบอุ่นด้วยกันแล้ว
+            </p>
+            <div class="glass-light rounded-2xl p-4 mb-6 flex justify-around text-sm">
+                <div>
+                    <div class="text-white/80 text-xs">เวลาที่ใช้</div>
+                    <div id="end-time" class="font-bold text-lg text-amber-300">0:00</div>
+                </div>
+                <div>
+                    <div class="text-white/80 text-xs">หัวใจคงเหลือ</div>
+                    <div id="end-hearts" class="font-bold text-lg text-rose-300">3 / 3</div>
+                </div>
+                <div>
+                    <div class="text-white/80 text-xs">ขนมที่เก็บ</div>
+                    <div id="end-treats" class="font-bold text-lg text-emerald-300">0</div>
+                </div>
+            </div>
+            <button onclick="location.reload()" class="btn-glow text-white font-bold px-8 py-3 rounded-full cursor-pointer">
+                เล่นอีกครั้ง 🐾
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // 1. SAFE WEB AUDIO MANAGER (Procedural SFX + Upbeat BGM)
+        // ============================================================
+        class SoundManager {
+            constructor() {
+                this.ctx = null; this.sfxEnabled = true; this.bgmEnabled = true;
+                this.bgmTimer = null; this.bgmStep = 0; this.bgmGain = null;
+            }
+            init() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (!AudioCtx) return;
+                        this.ctx = new AudioCtx();
+                        this.bgmGain = this.ctx.createGain();
+                        this.bgmGain.gain.value = this.bgmEnabled ? 0.08 : 0.0;
+                        this.bgmGain.connect(this.ctx.destination);
+                    }
+                    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+                } catch (e) {}
+            }
+            toggleSFX() { this.sfxEnabled = !this.sfxEnabled; return this.sfxEnabled; }
+            toggleBGM() {
+                this.bgmEnabled = !this.bgmEnabled;
+                try {
+                    if (this.bgmGain && this.ctx) this.bgmGain.gain.setTargetAtTime(this.bgmEnabled ? 0.08 : 0.0, this.ctx.currentTime, 0.08);
+                    if (this.bgmEnabled && !this.bgmTimer && this.ctx) this.startBGM();
+                } catch (e) {}
+                return this.bgmEnabled;
+            }
+            startBGM() {
+                try {
+                    if (!this.ctx || this.bgmTimer) return;
+                    const melody = [523.25,0,659.25,783.99,659.25,0,523.25,0,587.33,0,783.99,880,783.99,659.25,587.33,0,659.25,0,783.99,1046.5,987.77,0,880,783.99,659.25,587.33,523.25,0,659.25,0,523.25,0];
+                    const bass = [130.81,0,0,0,196,0,0,0,146.83,0,0,0,196,0,0,0,164.81,0,0,0,130.81,0,0,0,174.61,0,196,0,130.81,0,0,0];
+                    this.bgmTimer = setInterval(() => {
+                        try {
+                            if (!this.ctx || !this.bgmEnabled || this.ctx.state !== 'running') return;
+                            const t = this.ctx.currentTime;
+                            const mFreq = melody[this.bgmStep % melody.length];
+                            const bFreq = bass[this.bgmStep % bass.length];
+                            if (mFreq > 0) {
+                                const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+                                osc.type = 'triangle'; osc.frequency.setValueAtTime(mFreq, t);
+                                g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.24, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+                                osc.connect(g); g.connect(this.bgmGain); osc.start(t); osc.stop(t + 0.22);
+                            }
+                            if (bFreq > 0) {
+                                const oscB = this.ctx.createOscillator(), gB = this.ctx.createGain();
+                                oscB.type = 'sine'; oscB.frequency.setValueAtTime(bFreq, t);
+                                gB.gain.setValueAtTime(0.001, t); gB.gain.linearRampToValueAtTime(0.28, t + 0.03); gB.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+                                oscB.connect(gB); gB.connect(this.bgmGain); oscB.start(t); oscB.stop(t + 0.38);
+                            }
+                            this.bgmStep++;
+                        } catch (e) {}
+                    }, 225);
+                } catch (e) {}
+            }
+            stopBGM() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } }
+            playTone(freq, endFreq, dur, type = 'sine', vol = 0.12, delay = 0) {
+                try {
+                    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+                    const t = this.ctx.currentTime + delay;
+                    const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+                    osc.type = type; osc.frequency.setValueAtTime(freq, t);
+                    if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+                    gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(vol, t + Math.min(0.02, dur * 0.2)); gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+                    osc.connect(gain); gain.connect(this.ctx.destination); osc.start(t); osc.stop(t + dur + 0.02);
+                } catch (e) {}
+            }
+            playBark() { this.playTone(520, 240, 0.11, 'triangle', 0.15, 0); this.playTone(620, 280, 0.12, 'triangle', 0.13, 0.12); }
+            playStep(isRunning, zoneId, inWater) {
+                if (inWater) { this.playTone(300 + Math.random() * 80, 120, 0.09, 'sine', 0.08); return; }
+                let base = 110, wave = 'sine';
+                if (zoneId === 'city') { base = 165; wave = 'triangle'; }
+                else if (zoneId === 'cave') { base = 205; wave = 'triangle'; }
+                else if (zoneId === 'lake') { base = 85; }
+                const boost = isRunning ? 1.25 : 1.0;
+                this.playTone((base + Math.random() * 25) * boost, 38, isRunning ? 0.05 : 0.07, wave, isRunning ? 0.09 : 0.05);
+            }
+            playJump() { this.playTone(240, 560, 0.15, 'sine', 0.12); }
+            playLand() { this.playTone(125, 45, 0.09, 'sine', 0.1); }
+            playToyCollect() { [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => this.playTone(n, n, 0.22, 'triangle', 0.14, i * 0.08)); }
+            playFriendJoin() { [392, 523.25, 659.25, 783.99, 1046.5].forEach((n, i) => this.playTone(n, n, 0.26, 'sine', 0.13, i * 0.08)); }
+            playTreat() { this.playTone(587, 880, 0.14, 'sine', 0.12, 0); this.playTone(880, 1174, 0.16, 'triangle', 0.1, 0.08); }
+            playHit() { this.playTone(190, 55, 0.28, 'sawtooth', 0.16, 0); this.playTone(130, 45, 0.25, 'square', 0.1, 0.05); }
+            playAlert() { this.playTone(680, 920, 0.12, 'sawtooth', 0.11, 0); this.playTone(920, 680, 0.14, 'sawtooth', 0.11, 0.12); }
+            playHonk() { this.playTone(340, 330, 0.22, 'sawtooth', 0.1, 0); this.playTone(425, 415, 0.22, 'sawtooth', 0.09, 0); }
+            playSleep() { [261.63, 329.63, 392, 493.88, 523.25].forEach((n, i) => this.playTone(n, n * 0.99, 1.4, 'sine', 0.1, i * 0.25)); }
+        }
+        const sfx = new SoundManager();
+
+        if (typeof THREE === 'undefined') {
+            document.getElementById('error-overlay').classList.remove('hidden');
+            throw new Error('Three.js failed to load.');
+        }
+
+        // ============================================================
+        // 2. RICH, SATURATED ZONES & TACTILE PROCEDURAL TEXTURES
+        // ============================================================
+        const ZONES = [
+            { id: 'village', name: 'หมู่บ้านจัดสรร', icon: '🏡', cx: 0, cz: 0, r: 44, ground: new THREE.Color(0x2e8b3c), fog: new THREE.Color(0x38bdf8), fogDensity: 0.0026 },
+            { id: 'city', name: 'เมืองใหญ่ (ระวังรถ & ยาม)', icon: '🏙️', cx: 92, cz: 0, r: 44, ground: new THREE.Color(0x1e2530), fog: new THREE.Color(0x60a5fa), fogDensity: 0.0026 },
+            { id: 'forest', name: 'ป่ารกทึบ (ระวังโคลน & ยาม)', icon: '🌲', cx: -92, cz: 0, r: 44, ground: new THREE.Color(0x1b4d23), fog: new THREE.Color(0x2d5a3b), fogDensity: 0.0038 },
+            { id: 'lake', name: 'ทะเลสาบ (ใช้สะพานข้าม)', icon: '🌊', cx: 0, cz: -92, r: 44, ground: new THREE.Color(0xc9a363), fog: new THREE.Color(0x38bdf8), fogDensity: 0.0026 },
+            { id: 'cave', name: 'ถ้ำคริสตัล (ระวังคลื่นพลัง)', icon: '💎', cx: 0, cz: 92, r: 42, ground: new THREE.Color(0x1c1936), fog: new THREE.Color(0x161133), fogDensity: 0.0065 }
+        ];
+
+        // Darker, higher-contrast tactile noise texture so terrain never looks bleached
+        function createNoiseTexture(repeat = 26) {
+            const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#b8b8b8';
+            ctx.fillRect(0, 0, 256, 256);
+            for (let i = 0; i < 5500; i++) {
+                const v = 135 + Math.floor(Math.random() * 88);
+                ctx.fillStyle = `rgb(${v},${v},${v})`;
+                ctx.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 3, 2 + Math.random() * 3);
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(repeat, repeat);
+            return tex;
+        }
+
+        function createBuildingTexture(baseColor, winLitColor = '#fbbf24') {
+            const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+            const ctx = c.getContext('2d'); ctx.fillStyle = baseColor; ctx.fillRect(0, 0, 128, 256);
+            for (let y = 12; y < 244; y += 22) {
+                for (let x = 10; x < 118; x += 22) {
+                    ctx.fillStyle = Math.random() > 0.4 ? winLitColor : '#0f172a';
+                    ctx.fillRect(x, y, 13, 14);
+                }
+            }
+            const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; return tex;
+        }
+
+        function createWoodTexture() {
+            const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d'); ctx.fillStyle = '#7c4a21'; ctx.fillRect(0, 0, 128, 128);
+            for (let y = 0; y < 128; y += 16) {
+                ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(0, y, 128, 2);
+                ctx.fillStyle = 'rgba(255,230,190,0.08)'; ctx.fillRect(0, y + 3, 128, 4);
+            }
+            const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; return tex;
+        }
+
+        // ============================================================
+        // 3. HIGH-CONTRAST RENDERER, SCENE & SCULPTED LIGHTING
+        // ============================================================
+        const canvas = document.getElementById('game-canvas');
+        let renderer;
+        try {
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        } catch (err) {
+            document.getElementById('error-overlay').classList.remove('hidden');
+            document.getElementById('error-text').textContent = 'เบราว์เซอร์ของคุณไม่รองรับ WebGL';
+            throw err;
+        }
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 0.84;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x38bdf8);
+        scene.fog = new THREE.FogExp2(0x38bdf8, 0.0026);
+
+        const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 500);
+
+        // Deep shadow bounce so lighting is sculpted & never flat/milky
+        const hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x132a17, 0.38);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffe0a3, 1.22);
+        sunLight.position.set(70, 105, 55);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 10;
+        sunLight.shadow.camera.far = 320;
+        const sd = 135;
+        sunLight.shadow.camera.left = -sd; sunLight.shadow.camera.right = sd;
+        sunLight.shadow.camera.top = sd; sunLight.shadow.camera.bottom = -sd;
+        sunLight.shadow.bias = -0.0004;
+        sunLight.shadow.normalBias = 0.04;
+        scene.add(sunLight);
+
+        const sunMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(7.2, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xffe8a3, fog: false })
+        );
+        scene.add(sunMesh);
+
+        // Drifting clouds (soft warm-white, non-blinding)
+        const clouds = [];
+        const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.92, transparent: true, opacity: 0.88 });
+        for (let i = 0; i < 18; i++) {
+            const cg = new THREE.Group();
+            const puffs = 3 + (i % 3);
+            for (let p = 0; p < puffs; p++) {
+                const m = new THREE.Mesh(new THREE.SphereGeometry(3.5 + (p % 2) * 1.8, 10, 8), cloudMat);
+                m.position.set((p - 1) * 3.8, (p % 2) * 1.1, (p % 2 - 0.5) * 2.2);
+                m.scale.set(1.3, 0.65, 1.0);
+                cg.add(m);
+            }
+            cg.position.set((Math.random() - 0.5) * 290, 44 + Math.random() * 18, (Math.random() - 0.5) * 290);
+            scene.add(cg);
+            clouds.push({ mesh: cg, speed: 0.5 + Math.random() * 0.9 });
+        }
+
+        // ============================================================
+        // 4. CONTINUOUS HEIGHTMAP TERRAIN & COLLISION REGISTRY
+        // ============================================================
+        const lakeCenter = { x: 0, z: -96, r: 24 };
+        const islandCenter = { x: 0, z: -96, r: 5.5 };
+
+        function getTerrainHeight(x, z) {
+            const distLake = Math.hypot(x - lakeCenter.x, z - lakeCenter.z);
+            if (distLake < lakeCenter.r + 6) {
+                if (distLake < islandCenter.r) return 0.35;
+                if (distLake < islandCenter.r + 3) {
+                    const t = (distLake - islandCenter.r) / 3;
+                    return 0.35 * (1 - t) - 1.15 * t;
+                }
+                if (distLake < lakeCenter.r) return -1.15;
+                const t = (distLake - lakeCenter.r) / 6;
+                return -1.15 * (1 - t);
+            }
+            const dVillage = Math.hypot(x, z), dCity = Math.hypot(x - 92, z), dCave = Math.hypot(x, z - 92);
+            let flatness = 1.0;
+            if (dVillage < 36) flatness = Math.min(flatness, Math.max(0, (dVillage - 24) / 12));
+            if (dCity < 40) flatness = Math.min(flatness, Math.max(0, (dCity - 28) / 12));
+            if (dCave < 32) flatness = Math.min(flatness, Math.max(0, (dCave - 22) / 10));
+            if (Math.abs(x) < 6 || Math.abs(z) < 6) flatness *= 0.25;
+            const hills = (Math.sin(x * 0.045) * Math.cos(z * 0.045) * 1.6) + (Math.sin(x * 0.11 + 1.2) * Math.sin(z * 0.09) * 0.5);
+            return Math.max(0, hills * flatness);
+        }
+
+        const terrainGeo = new THREE.PlaneGeometry(320, 320, 128, 128);
+        terrainGeo.rotateX(-Math.PI / 2);
+        const posAttr = terrainGeo.attributes.position;
+        const colors = new Float32Array(posAttr.count * 3);
+        const tmpColor = new THREE.Color();
+        const meadowColor = new THREE.Color(0x2e8b3c);
+        const pathColor = new THREE.Color(0x9a784c);
+
+        for (let i = 0; i < posAttr.count; i++) {
+            const x = posAttr.getX(i), z = posAttr.getZ(i);
+            posAttr.setY(i, getTerrainHeight(x, z));
+            tmpColor.copy(meadowColor);
+            ZONES.forEach(zn => {
+                const dist = Math.hypot(x - zn.cx, z - zn.cz);
+                if (dist < zn.r + 14) {
+                    const weight = 1 - Math.max(0, Math.min(1, (dist - (zn.r - 8)) / 22));
+                    tmpColor.lerp(zn.ground, weight);
+                }
+            });
+            const onPathNS = Math.abs(x) < 3.6 && Math.abs(z) < 92 && Math.hypot(x, z + 96) > 22;
+            const onPathEW = Math.abs(z) < 3.6 && Math.abs(x) < 92;
+            if (onPathNS || onPathEW) tmpColor.lerp(pathColor, 0.72);
+            colors[i * 3] = tmpColor.r; colors[i * 3 + 1] = tmpColor.g; colors[i * 3 + 2] = tmpColor.b;
+        }
+        terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        terrainGeo.computeVertexNormals();
+
+        const terrainMesh = new THREE.Mesh(
+            terrainGeo,
+            new THREE.MeshStandardMaterial({ vertexColors: true, map: createNoiseTexture(28), roughness: 0.9, metalness: 0.02 })
+        );
+        terrainMesh.receiveShadow = true;
+        scene.add(terrainMesh);
+
+        const circleColliders = [], boxColliders = [], mudPits = [], nightLights = [];
+        function addBoxCollider(cx, cz, w, d, topY, walkable = false) {
+            boxColliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2, topY, walkable });
+        }
+
+        // ============================================================
+        // 5. LABELS & CUTE CHIBI-REALISTIC BEAGLE BUILDER
+        // ============================================================
+        function createLabelSprite(text, bgColor = 'rgba(15,23,42,0.78)', textColor = '#ffffff') {
+            const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = bgColor;
+            ctx.beginPath(); ctx.roundRect(12, 10, 232, 44, 22); ctx.fill();
+            ctx.font = 'bold 24px Prompt, sans-serif'; ctx.fillStyle = textColor;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 128, 33);
+            const tex = new THREE.CanvasTexture(c);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+            sprite.scale.set(2.25, 0.56, 1);
+            return sprite;
+        }
+
+        function createBeagle(name, collarColor = 0xe11d48, furTint = 0xb86b28, isPlayer = false) {
+            const group = new THREE.Group();
+            const bodyPivot = new THREE.Group();
+            group.add(bodyPivot);
+
+            // Warm creamy-white coat (0xf2ece1) so it never blows out to harsh white
+            const matCream = new THREE.MeshStandardMaterial({ color: 0xf2ece1, roughness: 0.76 });
+            const matTan = new THREE.MeshStandardMaterial({ color: furTint, roughness: 0.76 });
+            const matEarTan = new THREE.MeshStandardMaterial({ color: new THREE.Color(furTint).multiplyScalar(0.84), roughness: 0.8 });
+            const matBlack = new THREE.MeshStandardMaterial({ color: 0x1c1c21, roughness: 0.72 });
+            const matNose = new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.16, metalness: 0.22 });
+            const matTongue = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.45 });
+            const matBlush = new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.48 });
+            const matCollar = new THREE.MeshStandardMaterial({ color: collarColor, roughness: 0.35, emissive: isPlayer ? collarColor : 0x000000, emissiveIntensity: isPlayer ? 0.25 : 0 });
+            const matGold = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.2, metalness: 0.88 });
+            const matShine = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+            // Plump rounded tricolor body
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.44, 0.96, 14), matCream);
+            torso.rotation.x = Math.PI / 2; torso.position.set(0, 0.78, 0); torso.castShadow = true; bodyPivot.add(torso);
+            const chest = new THREE.Mesh(new THREE.SphereGeometry(0.47, 14, 12), matCream);
+            chest.position.set(0, 0.8, 0.48); chest.castShadow = true; bodyPivot.add(chest);
+            // Bright collar + metallic gold bone-shaped tag
+            const collar = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.068, 10, 18), matCollar);
+            collar.position.set(0, 1.07, 0.56); collar.rotation.x = Math.PI / 2 + 0.25; bodyPivot.add(collar);
+            const tagGroup = new THREE.Group();
+            tagGroup.position.set(0, 0.94, 0.93);
+            const tagBar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.055, 0.035), matGold);
+            const tagL1 = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), matGold); tagL1.position.set(-0.075, 0.02, 0);
+            const tagL2 = tagL1.clone(); tagL2.position.set(-0.075, -0.02, 0);
+            const tagR1 = tagL1.clone(); tagR1.position.set(0.075, 0.02, 0);
+            const tagR2 = tagL1.clone(); tagR2.position.set(0.075, -0.02, 0);
+            tagGroup.add(tagBar, tagL1, tagL2, tagR1, tagR2);
+            bodyPivot.add(tagGroup);
+
+            // Expressive rounded chibi-realistic head
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 1.44, 0.68);
+            const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 14), matTan);
+            cranium.scale.set(1.04, 0.96, 1.02); cranium.castShadow = true; headGroup.add(cranium);
+
+            // Creamy-white forehead blaze
+            const blaze = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 10), matCream);
+            blaze.scale.set(0.75, 1.85, 0.65); blaze.position.set(0, 0.14, 0.45); headGroup.add(blaze);
+
+            // Soft muzzle + puffy cheeks + tiny rosy blush spots
+            const snout = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), matCream);
+            snout.scale.set(1.05, 0.86, 1.18); snout.position.set(0, -0.1, 0.47); headGroup.add(snout);
+            [-1, 1].forEach(side => {
+                const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), matCream);
+                cheek.position.set(side * 0.21, -0.14, 0.42);
+                const blush = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), matBlush);
+                blush.scale.set(1.25, 0.72, 0.35);
+                blush.position.set(side * 0.31, -0.05, 0.44);
+                headGroup.add(cheek, blush);
+            });
+
+            // Glossy button nose & tiny pink tongue peeking out
+            const nose = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), matNose);
+            nose.scale.set(1.25, 0.85, 0.85); nose.position.set(0, -0.02, 0.72); headGroup.add(nose);
+            const tongue = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), matTongue);
+            tongue.scale.set(0.9, 1.2, 0.45); tongue.position.set(0, -0.22, 0.62); tongue.rotation.x = 0.25; headGroup.add(tongue);
+
+            // Big glossy dark eyes with double white specular catchlights
+            const eyeGeo = new THREE.SphereGeometry(0.095, 12, 10);
+            const bigShineGeo = new THREE.SphereGeometry(0.032, 8, 8);
+            const smallShineGeo = new THREE.SphereGeometry(0.016, 6, 6);
+            [-1, 1].forEach(side => {
+                const eye = new THREE.Mesh(eyeGeo, matNose);
+                eye.position.set(side * 0.22, 0.08, 0.41);
+                const shine1 = new THREE.Mesh(bigShineGeo, matShine);
+                shine1.position.set(side * 0.20, 0.12, 0.49);
+                const shine2 = new THREE.Mesh(smallShineGeo, matShine);
+                shine2.position.set(side * 0.25, 0.05, 0.495);
+                headGroup.add(eye, shine1, shine2);
+            });
+
+            // Floppy rounded velvety ears (pivoted at top for soft bounce)
+            const earGeo = new THREE.SphereGeometry(0.21, 12, 10);
+            earGeo.scale(0.45, 1.9, 1.15);
+            const earLPivot = new THREE.Group(); earLPivot.position.set(0.46, 0.14, 0.02);
+            const earLMesh = new THREE.Mesh(earGeo, matEarTan); earLMesh.position.set(0.05, -0.34, 0); earLMesh.castShadow = true;
+            earLPivot.add(earLMesh); earLPivot.rotation.z = -0.18;
+
+            const earRPivot = new THREE.Group(); earRPivot.position.set(-0.46, 0.14, 0.02);
+            const earRMesh = new THREE.Mesh(earGeo, matEarTan); earRMesh.position.set(-0.05, -0.34, 0); earRMesh.castShadow = true;
+            earRPivot.add(earRMesh); earRPivot.rotation.z = 0.18;
+
+            headGroup.add(earLPivot, earRPivot);
+            bodyPivot.add(headGroup);
+
+            // Stubby cute legs with rounded paws
+            const legOffsets = [[0.28, 0.48, 0.4], [-0.28, 0.48, 0.4], [0.28, 0.48, -0.4], [-0.28, 0.48, -0.4]];
+            const legs = legOffsets.map(([x, y, z]) => {
+                const legPivot = new THREE.Group(); legPivot.position.set(x, y, z);
+                const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.11, 0.44, 10), matCream);
+                limb.position.y = -0.22; limb.castShadow = true;
+                const paw = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), matCream);
+                paw.scale.set(1.05, 0.65, 1.32); paw.position.set(0, -0.43, 0.05);
+                legPivot.add(limb, paw); bodyPivot.add(legPivot); return legPivot;
+            });
+
+            // Curved wagging tail with creamy-white tip
+            const tailPivot = new THREE.Group(); tailPivot.position.set(0, 0.98, -0.78);
+            const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 0.5, 10), matTan);
+            tail.position.set(0, 0.22, -0.1); tail.rotation.x = -0.45;
+            const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), matCream);
+            tailTip.position.set(0, 0.45, -0.21); tailPivot.add(tail, tailTip); bodyPivot.add(tailPivot);
+
+            let collarLight = null;
+            if (isPlayer) {
+                collarLight = new THREE.PointLight(0xffe8a3, 0.0, 20);
+                collarLight.position.set(0, 1.4, 0.8);
+                group.add(collarLight);
+            }
+            const label = createLabelSprite(name); label.position.set(0, 2.55, 0); group.add(label);
+            return { name, group, bodyPivot, headGroup, legs, tailPivot, earL: earLPivot, earR: earRPivot, tongue, label, collarColor, collarLight };
+        }
+
+        // ============================================================
+        // 6. WORLD PROPS, PLATFORMS & ZONE HAZARDS
+        // ============================================================
+        const woodTex = createWoodTexture();
+
+        function buildHouse(x, z, wallColor, roofColor, rotY = 0) {
+            const g = new THREE.Group(); const y = getTerrainHeight(x, z);
+            g.position.set(x, y, z); g.rotation.y = rotY;
+            const walls = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 7), new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.82 }));
+            walls.position.y = 2.5; walls.castShadow = true; walls.receiveShadow = true; g.add(walls);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(6.6, 3.6, 4), new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.72 }));
+            roof.position.y = 6.7; roof.rotation.y = Math.PI / 4; roof.castShadow = true; g.add(roof);
+            const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.5, 0.25), new THREE.MeshStandardMaterial({ map: woodTex }));
+            door.position.set(0, 1.25, 3.55); g.add(door);
+            const winMat = new THREE.MeshStandardMaterial({ color: 0x93c5fd, emissive: 0xf59e0b, emissiveIntensity: 0.15 });
+            nightLights.push({ type: 'emissive', mat: winMat, day: 0.12, night: 0.95 });
+            [-2.3, 2.3].forEach(wx => {
+                const w = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.25, 0.22), winMat);
+                w.position.set(wx, 2.75, 3.55); g.add(w);
+            });
+            scene.add(g); circleColliders.push({ x, z, r: 5.0 });
+        }
+        // Rich warm cream/terracotta/cobalt/teal walls with saturated roofs
+        buildHouse(-16, -15, 0xe8d5b5, 0xdc2626, 0.35);
+        buildHouse(18, -16, 0xc7d9e8, 0x2563eb, -0.45);
+        buildHouse(-19, 17, 0xd8a894, 0xdb2777, 1.15);
+        buildHouse(19, 17, 0x9ec4ba, 0xea580c, -1.25);
+
+        // Vibrant bushes and colorful flowers scattered around the Village
+        const flowerColors = [0xfacc15, 0xef4444, 0xa855f7, 0xf43f5e, 0xfb923c];
+        for (let i = 0; i < 28; i++) {
+            const a = (i / 28) * Math.PI * 2 + (i % 3) * 0.2;
+            const r = 10 + (i % 5) * 4.5;
+            const fx = Math.cos(a) * r, fz = Math.sin(a) * r;
+            if (Math.abs(fx) < 4.5 || Math.abs(fz) < 4.5 || Math.hypot(fx + 6, fz - 5) < 5) continue;
+            const fy = getTerrainHeight(fx, fz);
+            const bushGroup = new THREE.Group();
+            bushGroup.position.set(fx, fy, fz);
+            const bush = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(0.65 + (i % 3) * 0.18, 0),
+                new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x15803d : 0x16a34a, roughness: 0.85 })
+            );
+            bush.scale.set(1.2, 0.75, 1.2);
+            bush.position.y = 0.35;
+            bush.castShadow = true;
+            bushGroup.add(bush);
+            for (let b = 0; b < 3; b++) {
+                const fl = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.14, 8, 8),
+                    new THREE.MeshStandardMaterial({ color: flowerColors[(i + b) % flowerColors.length], roughness: 0.45 })
+                );
+                fl.position.set((b - 1) * 0.32, 0.68 + (b % 2) * 0.12, (b % 2 - 0.5) * 0.3);
+                bushGroup.add(fl);
+            }
+            scene.add(bushGroup);
+        }
+
+        // Streetlamps in Village & City
+        function buildLamp(x, z) {
+            const y = getTerrainHeight(x, z); const g = new THREE.Group(); g.position.set(x, y, z);
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 5.5, 8), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6 }));
+            pole.position.y = 2.75; pole.castShadow = true;
+            const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.25 });
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), bulbMat); bulb.position.y = 5.6;
+            const light = new THREE.PointLight(0xffedd5, 0, 22); light.position.y = 5.3;
+            g.add(pole, bulb, light); scene.add(g);
+            circleColliders.push({ x, z, r: 0.35 });
+            nightLights.push({ type: 'lamp', light, mat: bulbMat });
+        }
+        [[-8, -7], [8, 7], [70, -10], [112, 10], [92, -20], [92, 20]].forEach(([x, z]) => buildLamp(x, z));
+
+        function addPlatform(x, z, w, h, d, colorOrTex, isWood = true) {
+            const baseY = getTerrainHeight(x, z);
+            const mat = isWood
+                ? new THREE.MeshStandardMaterial({ map: woodTex, color: colorOrTex || 0xc48a52, roughness: 0.85 })
+                : new THREE.MeshStandardMaterial({ color: colorOrTex, roughness: 0.78 });
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            m.position.set(x, baseY + h / 2, z); m.castShadow = true; m.receiveShadow = true;
+            scene.add(m); addBoxCollider(x, z, w, d, baseY + h, true);
+            return baseY + h;
+        }
+        addPlatform(12, -1, 3.2, 1.1, 3.2, 0xc48a52, true);
+        const villageToyTop = addPlatform(12, -5.2, 3.5, 2.2, 3.5, 0xa86f38, true);
+
+        const bedPos = new THREE.Vector3(-6, getTerrainHeight(-6, 5), 5);
+        const dogBed = new THREE.Group(); dogBed.position.copy(bedPos);
+        const bedRim = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.52, 12, 32), new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: 0.88 }));
+        bedRim.rotation.x = Math.PI / 2; bedRim.position.y = 0.45; bedRim.castShadow = true;
+        const bedPad = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.45, 32), new THREE.MeshStandardMaterial({ color: 0xf3e5ab, roughness: 0.94 }));
+        bedPad.position.y = 0.23; bedPad.receiveShadow = true;
+        const bedLabel = createLabelSprite('ที่นอน Harmon 💤', 'rgba(217,72,15,0.88)'); bedLabel.position.set(0, 2.6, 0);
+        dogBed.add(bedRim, bedPad, bedLabel); scene.add(dogBed);
+
+        // Multi-tone rich emerald & pine trees with deep walnut trunks
+        const treeGreens = [0x166534, 0x15803d, 0x1e5631];
+        function buildTree(x, z, scale = 1, colorIdx = 0) {
+            const y = getTerrainHeight(x, z); if (y < -0.2) return;
+            const g = new THREE.Group(); g.position.set(x, y, z); g.scale.setScalar(scale);
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 2.8, 8), new THREE.MeshStandardMaterial({ color: 0x4a2c16, roughness: 0.94 }));
+            trunk.position.y = 1.4; trunk.castShadow = true;
+            const leafColor = treeGreens[colorIdx % treeGreens.length];
+            const leaf1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.6, 9), new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.86 }));
+            leaf1.position.y = 3.6; leaf1.castShadow = true;
+            const leaf2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.9, 9), new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.86 }));
+            leaf2.position.y = 5.3; leaf2.castShadow = true;
+            g.add(trunk, leaf1, leaf2); scene.add(g); circleColliders.push({ x, z, r: 0.65 * scale });
+        }
+        for (let i = 0; i < 16; i++) {
+            const a = (i / 16) * Math.PI * 2, r = 30 + (i % 3) * 4;
+            if (Math.abs(Math.cos(a)) < 0.24 || Math.abs(Math.sin(a)) < 0.24) continue;
+            buildTree(Math.cos(a) * r, Math.sin(a) * r, 0.9 + (i % 3) * 0.22, i);
+        }
+
+        // Zone 2: Big City Skyscrapers + Road Ring + Moving Cars
+        const cityPalette = ['#1e293b', '#334155', '#273549', '#3f4e63'];
+        const roadRing = new THREE.Mesh(new THREE.RingGeometry(13.5, 21.5, 48), new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.86 }));
+        roadRing.rotation.x = -Math.PI / 2; roadRing.position.set(92, 0.04, 0); roadRing.receiveShadow = true; scene.add(roadRing);
+        const roadDash = new THREE.Mesh(new THREE.RingGeometry(17.3, 17.7, 48), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+        roadDash.rotation.x = -Math.PI / 2; roadDash.position.set(92, 0.05, 0); scene.add(roadDash);
+
+        for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            if (Math.abs(a - Math.PI) < 0.28) continue;
+            const r = 28 + (i % 2) * 6, h = 15 + (i % 4) * 7.5, w = 6.2 + (i % 2) * 2.2;
+            const bx = 92 + Math.cos(a) * r, bz = Math.sin(a) * r;
+            const tex = createBuildingTexture(cityPalette[i % cityPalette.length]);
+            const bMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48, metalness: 0.25, emissive: 0x3b2c0a, emissiveIntensity: 0.12 });
+            nightLights.push({ type: 'emissive', mat: bMat, day: 0.1, night: 0.75 });
+            const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bMat);
+            b.position.set(bx, h / 2, bz); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+            addBoxCollider(bx, bz, w, w, h, false);
+        }
+
+        const cars = [];
+        const carColors = [0xe11d48, 0x0284c7, 0xd97706, 0x059669];
+        for (let i = 0; i < 4; i++) {
+            const cg = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.95, 4.0), new THREE.MeshStandardMaterial({ color: carColors[i], roughness: 0.3, metalness: 0.4 }));
+            body.position.y = 0.72; body.castShadow = true;
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 2.0), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.45 }));
+            cabin.position.set(0, 1.45, -0.2);
+            const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            const hl1 = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.22, 0.1), hlMat); hl1.position.set(-0.65, 0.75, 2.02);
+            const hl2 = hl1.clone(); hl2.position.x = 0.65;
+            cg.add(body, cabin, hl1, hl2); scene.add(cg);
+            cars.push({ group: cg, angle: (i / 4) * Math.PI * 2, radius: i % 2 === 0 ? 15.5 : 19.5, speed: i % 2 === 0 ? 0.52 : -0.45 });
+        }
+
+        // Zone 3: Dense Forest + Mud Pits + Mossy Rock Steps
+        for (let i = 0; i < 36; i++) {
+            const a = (i / 36) * Math.PI * 2 + (i % 5) * 0.18, r = 11 + ((i * 7) % 28);
+            const tx = -92 + Math.cos(a) * r, tz = Math.sin(a) * r;
+            if (Math.hypot(tx + 92, tz) < 8 || (Math.abs(tz) < 5 && tx > -92)) continue;
+            buildTree(tx, tz, 1.0 + (i % 4) * 0.32, i);
+        }
+        [[-80, -8, 4.5], [-86, 10, 5.0], [-102, 4, 4.8], [-94, -14, 4.2]].forEach(([mx, mz, mr]) => {
+            const my = getTerrainHeight(mx, mz);
+            const mud = new THREE.Mesh(new THREE.CircleGeometry(mr, 20), new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.35, metalness: 0.12 }));
+            mud.rotation.x = -Math.PI / 2; mud.position.set(mx, my + 0.06, mz); scene.add(mud);
+            mudPits.push({ x: mx, z: mz, r: mr });
+        });
+        addPlatform(-96, -2.5, 3.2, 1.1, 3.2, 0x475547, false);
+        const forestToyTop = addPlatform(-100, -6.5, 3.8, 2.2, 3.8, 0x3b473b, false);
+
+        // Zone 4: Deep Sapphire/Teal Lake + Wooden Pier + Stepping Stones
+        const water = new THREE.Mesh(
+            new THREE.CircleGeometry(lakeCenter.r + 1.5, 48),
+            new THREE.MeshStandardMaterial({ color: 0x026aa7, emissive: 0x013a5c, emissiveIntensity: 0.2, roughness: 0.08, metalness: 0.5, transparent: true, opacity: 0.88 })
+        );
+        water.rotation.x = -Math.PI / 2; water.position.set(lakeCenter.x, -0.22, lakeCenter.z); scene.add(water);
+        for (let i = 0; i < 4; i++) {
+            const pz = -69 - i * 4.2;
+            const plank = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 4.0), new THREE.MeshStandardMaterial({ map: woodTex }));
+            plank.position.set(0, 0.25, pz); plank.castShadow = true; plank.receiveShadow = true; scene.add(plank);
+            addBoxCollider(0, pz, 3.4, 4.0, 0.42, true);
+        }
+        [[-1.8, -85.2], [1.6, -88.2], [-0.4, -90.8]].forEach(([sx, sz]) => {
+            const st = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.65, 1.5, 10), new THREE.MeshStandardMaterial({ color: 0x8291a5, roughness: 0.82 }));
+            st.position.set(sx, -0.35, sz); st.castShadow = true; st.receiveShadow = true; scene.add(st);
+            addBoxCollider(sx, sz, 2.5, 2.5, 0.4, true);
+        });
+        for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            if (Math.abs(a - Math.PI / 2) < 0.35) continue;
+            const r = 30 + (i % 2) * 5;
+            buildTree(Math.cos(a) * r, -96 + Math.sin(a) * r, 0.9, i);
+        }
+
+        // Zone 5: Vivid Crystal Cave + Shockwave Ring + Elevated Platforms
+        for (let i = 0; i < 20; i++) {
+            const a = (i / 20) * Math.PI * 2;
+            if (Math.abs(a + Math.PI / 2) < 0.35) continue;
+            const r = 24 + (i % 2) * 5, h = 4.5 + (i % 4) * 2.4;
+            const cx = Math.cos(a) * r, cz = 92 + Math.sin(a) * r;
+            const crystal = new THREE.Mesh(
+                new THREE.OctahedronGeometry(1.4 + (i % 3) * 0.5, 0),
+                new THREE.MeshStandardMaterial({
+                    color: i % 2 === 0 ? 0x9333ea : 0x06b6d4,
+                    emissive: i % 2 === 0 ? 0x7e22ce : 0x0891b2,
+                    emissiveIntensity: 0.8, roughness: 0.18, metalness: 0.45
+                })
+            );
+            crystal.scale.set(1, h / 2.1, 1); crystal.position.set(cx, h * 0.55, cz); scene.add(crystal);
+            circleColliders.push({ x: cx, z: cz, r: 1.5 });
+        }
+        const caveLight = new THREE.PointLight(0x9333ea, 2.5, 60); caveLight.position.set(0, 12, 92); scene.add(caveLight);
+        addPlatform(0, 95, 3.6, 1.1, 3.6, 0x4c1d95, false);
+        const caveToyTop = addPlatform(0, 100.5, 4.2, 2.2, 4.2, 0x6d28d9, false);
+
+        const caveWave = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.6, 36), new THREE.MeshBasicMaterial({ color: 0xe879f9, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
+        caveWave.rotation.x = -Math.PI / 2; caveWave.position.set(0, 0.25, 92); scene.add(caveWave);
+
+        // ============================================================
+        // 7. PATROL GUARDS AI
+        // ============================================================
+        const guards = [];
+        function createGuard(name, waypoints, speed = 0.13) {
+            const g = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.5, 10), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+            body.position.y = 0.95; body.castShadow = true;
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 10), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 }));
+            head.position.y = 2.0;
+            const visor = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.25), new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.85 }));
+            visor.position.set(0, 2.02, 0.28);
+            const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.18, 10), new THREE.MeshStandardMaterial({ color: 0xb91c1c }));
+            cap.position.y = 2.34;
+            const coneGeo = new THREE.CircleGeometry(10.5, 20, -Math.PI / 6 + Math.PI / 2, Math.PI / 3);
+            const coneMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.24, side: THREE.DoubleSide });
+            const cone = new THREE.Mesh(coneGeo, coneMat); cone.rotation.x = -Math.PI / 2; cone.position.y = 0.14;
+            const lbl = createLabelSprite('🚨 ' + name, 'rgba(185,28,28,0.88)', '#fef08a'); lbl.position.set(0, 3.05, 0);
+            g.add(body, head, visor, cap, cone, lbl);
+            const start = waypoints[0]; g.position.set(start.x, getTerrainHeight(start.x, start.z), start.z); scene.add(g);
+            guards.push({ name, group: g, coneMat, waypoints, wpIndex: 0, baseSpeed: speed, state: 'patrol', chaseTimer: 0 });
+        }
+        createGuard('ยามเมือง', [{ x: 84, z: -8 }, { x: 100, z: -8 }, { x: 100, z: 8 }, { x: 84, z: 8 }], 0.12);
+        createGuard('ผู้พิทักษ์ป่า', [{ x: -82, z: -12 }, { x: -98, z: -12 }, { x: -94, z: 12 }, { x: -80, z: 6 }], 0.115);
+        createGuard('ผู้เฝ้าถ้ำ', [{ x: -12, z: 86 }, { x: 12, z: 86 }, { x: 10, z: 98 }, { x: -10, z: 98 }], 0.125);
+
+        // ============================================================
+        // 8. PLAYER, FRIENDS (ANTI-JITTER STATE), TOYS & TREATS
+        // ============================================================
+        const player = createBeagle('Harmon', 0xe11d48, 0xb86b28, true);
+        player.group.position.set(0, getTerrainHeight(0, 10), 10); scene.add(player.group);
+
+        const friendsData = [
+            { name: 'Harper', bonus: 'ฟื้น Stamina เร็ว +25%', collar: 0x0284c7, tint: 0xc97b36, x: 92, z: -6, joined: false },
+            { name: 'Harvard', bonus: 'วิ่งเร็วขึ้น +15%', collar: 0x059669, tint: 0x9e5920, x: -88, z: 14, joined: false },
+            { name: 'Harleigh', bonus: 'เรดาร์เห่าไกล & คูลดาวน์ไว', collar: 0xdb2777, tint: 0xd18a47, x: 16, z: -74, joined: false }
+        ];
+        const friends = friendsData.map(f => {
+            const dog = createBeagle(f.name, f.collar, f.tint, false);
+            dog.group.position.set(f.x, getTerrainHeight(f.x, f.z), f.z); scene.add(dog.group);
+            return {
+                ...f, dog,
+                vx: 0, vz: 0,
+                smoothSpeed: 0,
+                smoothRotY: 0,
+                animPhase: Math.random() * Math.PI * 2,
+                animBlend: 0,
+                isMoving: false
+            };
+        });
+
+        const toysData = [
+            { name: 'ลูกบอลสีทอง', x: 12, y: villageToyTop + 1.0, z: -5.2, color: 0xf59e0b, collected: false },
+            { name: 'กระดูกยักษ์', x: 92, y: 1.1, z: 0, color: 0xf59e0b, collected: false },
+            { name: 'ตุ๊กตาเป็ด', x: -100, y: forestToyTop + 1.0, z: -6.5, color: 0xe11d48, collected: false },
+            { name: 'ห่วงยางทะเลสาบ', x: 0, y: 1.4, z: -96, color: 0x06b6d4, collected: false },
+            { name: 'คริสตัลของเล่น', x: 0, y: caveToyTop + 1.0, z: 100.5, color: 0x9333ea, collected: false }
+        ];
+        const toys = toysData.map(t => {
+            const g = new THREE.Group(); g.position.set(t.x, t.y, t.z);
+            const mesh = new THREE.Mesh(
+                new THREE.IcosahedronGeometry(0.82, 0),
+                new THREE.MeshStandardMaterial({ color: t.color, emissive: t.color, emissiveIntensity: 0.65, roughness: 0.22 })
+            );
+            mesh.castShadow = true;
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 8, 24), new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.7 }));
+            ring.rotation.x = Math.PI / 2;
+            const lbl = createLabelSprite('🧸 ' + t.name, 'rgba(15,23,42,0.82)', '#fde047'); lbl.position.set(0, 1.65, 0);
+            g.add(mesh, ring, lbl); scene.add(g);
+            return { ...t, group: g, mesh, baseY: t.y };
+        });
+
+        const treatPositions = [[24,0],[52,0],[92,24],[-42,0],[-74,-4],[-92,-20],[0,-45],[8,-78],[0,46],[14,90]];
+        const treats = treatPositions.map(([tx, tz]) => {
+            const g = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: 0xf5e6c8, emissive: 0xd97706, emissiveIntensity: 0.35, roughness: 0.4 });
+            const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.9, 8), mat); bar.rotation.z = Math.PI / 2;
+            const k1 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), mat); k1.position.set(-0.42, 0.1, 0);
+            const k2 = k1.clone(); k2.position.set(-0.42, -0.1, 0);
+            const k3 = k1.clone(); k3.position.set(0.42, 0.1, 0);
+            const k4 = k1.clone(); k4.position.set(0.42, -0.1, 0);
+            g.add(bar, k1, k2, k3, k4);
+            const ty = getTerrainHeight(tx, tz) + 0.95; g.position.set(tx, ty, tz); scene.add(g);
+            return { group: g, x: tx, z: tz, baseY: ty, collected: false };
+        });
+
+        const barkRing = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.2, 32), new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, transparent: true, opacity: 0 }));
+        barkRing.rotation.x = -Math.PI / 2; scene.add(barkRing);
+        const scentArrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.4, 8), new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0 }));
+        scentArrow.rotation.x = Math.PI / 2; scene.add(scentArrow);
+
+        const particles = []; const pGeo = new THREE.SphereGeometry(0.14, 6, 6);
+        function spawnParticle(x, y, z, color = 0xd6d3d1) {
+            if (particles.length > 45) return;
+            const m = new THREE.Mesh(pGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72 }));
+            m.position.set(x + (Math.random() - 0.5) * 0.4, y + 0.15, z + (Math.random() - 0.5) * 0.4);
+            scene.add(m); particles.push({ mesh: m, vy: 0.03 + Math.random() * 0.04, life: 0.45 });
+        }
+
+        // ============================================================
+        // 9. INPUT, STATE & GAME LOGIC
+        // ============================================================
+        const keys = {};
+        let joyX = 0, joyY = 0, mobileRun = false;
+        let camYaw = 0, camPitch = 0.38, camMode = 0;
+        let isDragging = false, lastX = 0, lastY = 0;
+        let velY = 0, isGrounded = true, stepTimer = 0;
+        let playerAnimPhase = 0, playerAnimBlend = 0;
+        let gameStarted = false, gameEnded = false, gameOver = false, startTime = 0;
+        let currentZoneId = 'village', collectedCount = 0, treatsCollected = 0, joinedList = ['Harmon'];
+        let hearts = 3, maxHearts = 3, stamina = 100, invulnTimer = 0;
+        let barkCooldown = 0, barkTimer = 0, scentTimer = 0, scentTarget = null;
+        let knockVx = 0, knockVz = 0, caveWaveRadius = 0, caveWaveHitLock = false;
+
+        function hasBonus(name) { return joinedList.includes(name); }
+        function updateHUDStats() {
+            document.getElementById('hearts-display').textContent = '❤️'.repeat(hearts) + '🖤'.repeat(maxHearts - hearts);
+            document.getElementById('stamina-bar').style.width = `${Math.max(0, Math.min(100, stamina))}%`;
+            document.getElementById('bark-cd-text').textContent = barkCooldown > 0 ? `📣 รอ ${barkCooldown.toFixed(1)}วิ` : '📣 เห่าพร้อมใช้';
+        }
+        function updatePackUI() {
+            document.getElementById('pack-list').innerHTML = joinedList.map(n => `<span class="glass rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white">${n}</span>`).join('');
+            document.getElementById('dog-count').textContent = joinedList.length;
+        }
+        updatePackUI(); updateHUDStats();
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast'); el.textContent = msg; el.style.opacity = '1';
+            clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 3000);
+        }
+
+        function damagePlayer(sourcePos, reasonMsg) {
+            if (invulnTimer > 0 || gameEnded || gameOver) return;
+            hearts = Math.max(0, hearts - 1); invulnTimer = 2.4; sfx.playHit(); updateHUDStats();
+            const flash = document.getElementById('damage-flash'); flash.style.opacity = '1';
+            setTimeout(() => { flash.style.opacity = '0'; }, 260);
+            const dx = player.group.position.x - sourcePos.x, dz = player.group.position.z - sourcePos.z;
+            const d = Math.hypot(dx, dz) || 1;
+            knockVx = (dx / d) * 0.45; knockVz = (dz / d) * 0.45; velY = 0.22; isGrounded = false;
+            if (hearts <= 0) {
+                gameOver = true; sfx.stopBGM();
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('gameover-reason').textContent = reasonMsg;
+                document.getElementById('gameover-overlay').classList.remove('hidden');
+            } else {
+                showToast(`โอ๊ย! ${reasonMsg} (เหลือ ${hearts} หัวใจ)`);
+            }
+        }
+
+        function triggerBark() {
+            if (!gameStarted || gameEnded || gameOver || barkCooldown > 0) return;
+            sfx.init(); sfx.playBark(); barkTimer = 1.0; scentTimer = 4.5;
+            barkCooldown = hasBonus('Harleigh') ? 2.5 : 4.2;
+            barkRing.position.set(player.group.position.x, player.group.position.y + 0.3, player.group.position.z);
+            guards.forEach(gd => {
+                if (gd.group.position.distanceTo(player.group.position) < 15) {
+                    if (gd.state !== 'chase') sfx.playAlert();
+                    gd.state = 'chase'; gd.chaseTimer = 4.5;
+                }
+            });
+            let nearest = null, bestD = Infinity, targetType = 'toy';
+            toys.forEach(t => { if (!t.collected) { const dist = player.group.position.distanceTo(t.group.position); if (dist < bestD) { bestD = dist; nearest = t; targetType = 'toy'; } } });
+            if (!nearest) friends.forEach(f => { if (!f.joined) { const dist = player.group.position.distanceTo(f.dog.group.position); if (dist < bestD) { bestD = dist; nearest = f; targetType = 'friend'; } } });
+            if (nearest) {
+                scentTarget = targetType === 'toy' ? nearest.group.position : nearest.dog.group.position;
+                const label = targetType === 'toy' ? `ของเล่น "${nearest.name}"` : `เพื่อน "${nearest.name}"`;
+                showToast(`บ๊อก! จับกลิ่น ${label} ห่างไป ${Math.round(bestD)} ม. (ตามลูกศรสีทอง!)`);
+            } else {
+                scentTarget = bedPos;
+                showToast('บ๊อก! ครบหมดแล้ว ตามลูกศรกลับที่นอน Harmon กัน!');
+            }
+        }
+
+        function jump() {
+            if (isGrounded && gameStarted && !gameEnded && !gameOver && stamina >= 10) {
+                sfx.init(); velY = 0.33; isGrounded = false; stamina = Math.max(0, stamina - 10); sfx.playJump();
+            }
+        }
+
+        window.addEventListener('keydown', e => {
+            const k = e.key.toLowerCase(); keys[k] = true;
+            if (k === ' ' || k === 'spacebar') jump();
+            if (k === 'b') triggerBark();
+            if (k === 'e' && gameStarted && !gameEnded && !gameOver) tryContextAction();
+        });
+        window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+        canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+        window.addEventListener('mouseup', () => { isDragging = false; });
+        window.addEventListener('mousemove', e => {
+            if (!isDragging) return;
+            camYaw -= (e.clientX - lastX) * 0.006;
+            camPitch = Math.max(0.16, Math.min(1.05, camPitch + (e.clientY - lastY) * 0.005));
+            lastX = e.clientX; lastY = e.clientY;
+        });
+
+        let touchCamId = null, tLastX = 0, tLastY = 0;
+        canvas.addEventListener('touchstart', e => { if (touchCamId === null) { const t = e.changedTouches[0]; touchCamId = t.identifier; tLastX = t.clientX; tLastY = t.clientY; } });
+        canvas.addEventListener('touchmove', e => {
+            for (const t of e.changedTouches) {
+                if (t.identifier === touchCamId) {
+                    camYaw -= (t.clientX - tLastX) * 0.007;
+                    camPitch = Math.max(0.16, Math.min(1.05, camPitch + (t.clientY - tLastY) * 0.006));
+                    tLastX = t.clientX; tLastY = t.clientY;
+                }
+            }
+        });
+        canvas.addEventListener('touchend', e => { for (const t of e.changedTouches) if (t.identifier === touchCamId) touchCamId = null; });
+
+        const joyZone = document.getElementById('joystick-zone'), joyKnob = document.getElementById('joystick-knob');
+        let joyActive = false;
+        function updateJoystick(clientX, clientY) {
+            const rect = joyZone.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+            let dx = clientX - cx, dy = clientY - cy;
+            const maxR = 36, dist = Math.hypot(dx, dy);
+            if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+            joyKnob.style.transform = `translate(${dx}px, ${dy}px)`; joyX = dx / maxR; joyY = dy / maxR;
+        }
+        joyZone.addEventListener('touchstart', e => { e.stopPropagation(); joyActive = true; updateJoystick(e.touches[0].clientX, e.touches[0].clientY); });
+        joyZone.addEventListener('touchmove', e => { e.stopPropagation(); if (joyActive) updateJoystick(e.touches[0].clientX, e.touches[0].clientY); });
+        joyZone.addEventListener('touchend', () => { joyActive = false; joyX = 0; joyY = 0; joyKnob.style.transform = ''; });
+
+        document.getElementById('btn-jump-m').addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); jump(); });
+        document.getElementById('btn-bark-m').addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); triggerBark(); });
+        document.getElementById('btn-run-m').addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); mobileRun = !mobileRun; e.currentTarget.classList.toggle('bg-amber-500/70', mobileRun); });
+
+        document.getElementById('btn-cam').addEventListener('click', () => { camMode = (camMode + 1) % 3; });
+        document.getElementById('btn-bgm').addEventListener('click', e => { sfx.init(); const on = sfx.toggleBGM(); e.currentTarget.textContent = on ? '🎵' : '🚫'; e.currentTarget.classList.toggle('opacity-50', !on); });
+        document.getElementById('btn-sound').addEventListener('click', e => { sfx.init(); const on = sfx.toggleSFX(); e.currentTarget.textContent = on ? '🔊' : '🔇'; e.currentTarget.classList.toggle('opacity-50', !on); });
+
+        let activeAction = null;
+        function tryContextAction() { if (activeAction === 'sleep') triggerEnding(); }
+        document.getElementById('context-prompt').addEventListener('click', tryContextAction);
+
+        document.getElementById('btn-start').addEventListener('click', () => {
+            sfx.init(); sfx.startBGM(); gameStarted = true; startTime = performance.now();
+            document.getElementById('start-overlay').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            showToast('ออกตามหาเพื่อน 3 ตัว และของเล่น 5 ชิ้น กด B เพื่อเห่านำทาง 🐾');
+        });
+
+        function triggerEnding() {
+            gameEnded = true; sfx.stopBGM(); sfx.playSleep();
+            const sec = Math.floor((performance.now() - startTime) / 1000);
+            document.getElementById('end-time').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+            document.getElementById('end-hearts').textContent = `${hearts} / ${maxHearts}`;
+            document.getElementById('end-treats').textContent = treatsCollected;
+            let rank = 'RANK B';
+            if (hearts === 3 && sec <= 150) rank = 'RANK S ⭐';
+            else if (hearts >= 2 && sec <= 240) rank = 'RANK A ✨';
+            document.getElementById('end-rank').textContent = rank;
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('end-overlay').classList.remove('hidden');
+            const spots = [[-1.1, 0.5], [1.1, 0.5], [-0.9, -1.0], [0.9, -1.0]];
+            [player, ...friends.map(f => f.dog)].forEach((dog, i) => {
+                dog.group.position.set(bedPos.x + spots[i][0], bedPos.y + 0.15, bedPos.z + spots[i][1]);
+                dog.group.rotation.y = Math.PI * (i % 2 === 0 ? 0.3 : -0.4);
+                dog.headGroup.rotation.x = 0.35; dog.legs.forEach(l => l.rotation.x = Math.PI / 2.2);
+            });
+        }
+
+        // ============================================================
+        // 10. COLLISION, SMOOTH ANIMATION & MINIMAP
+        // ============================================================
+        function lerpAngle(a, b, t) {
+            let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+            if (diff < -Math.PI) diff += Math.PI * 2;
+            return a + diff * t;
+        }
+        function resolveHorizontalCollisions(pos, currentY, radius = 0.65) {
+            pos.x = Math.max(-135, Math.min(135, pos.x)); pos.z = Math.max(-135, Math.min(135, pos.z));
+            for (const c of circleColliders) {
+                const dx = pos.x - c.x, dz = pos.z - c.z, dist = Math.hypot(dx, dz), minDist = c.r + radius;
+                if (dist < minDist && dist > 0.0001) { const push = (minDist - dist) / dist; pos.x += dx * push; pos.z += dz * push; }
+            }
+            for (const b of boxColliders) {
+                if (b.walkable && currentY >= b.topY - 0.52) continue;
+                const closestX = Math.max(b.minX, Math.min(pos.x, b.maxX)), closestZ = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+                const dx = pos.x - closestX, dz = pos.z - closestZ, distSq = dx * dx + dz * dz;
+                if (distSq < radius * radius) { const dist = Math.sqrt(distSq) || 0.001, push = radius - dist; pos.x += (dx / dist) * push; pos.z += (dz / dist) * push; }
+            }
+        }
+        function getSupportHeight(x, z, currentY) {
+            let h = getTerrainHeight(x, z);
+            for (const b of boxColliders) {
+                if (b.walkable && x >= b.minX - 0.4 && x <= b.maxX + 0.4 && z >= b.minZ - 0.4 && z <= b.maxZ + 0.4) {
+                    if (currentY >= b.topY - 0.62) h = Math.max(h, b.topY);
+                }
+            }
+            return h;
+        }
+
+        function applyDogAnimation(dog, animPhase, animBlend, elapsed, inWater = false) {
+            const swing = Math.sin(animPhase) * (inWater ? 0.52 : 0.66) * animBlend;
+            dog.legs[0].rotation.x = swing;
+            dog.legs[3].rotation.x = swing;
+            dog.legs[1].rotation.x = -swing;
+            dog.legs[2].rotation.x = -swing;
+
+            const idleBreath = Math.sin(elapsed * 3.6) * 0.022 * (1 - animBlend);
+            const runBounce = Math.abs(Math.sin(animPhase)) * (inWater ? 0.04 : 0.085) * animBlend;
+            dog.bodyPivot.position.y = idleBreath + runBounce;
+
+            const tailFreq = 6.5 + animBlend * 11.5;
+            dog.tailPivot.rotation.z = Math.sin(elapsed * tailFreq) * (0.28 + animBlend * 0.28);
+            const earBounce = Math.sin(animPhase) * 0.16 * animBlend;
+            dog.earL.rotation.z = -0.18 + earBounce;
+            dog.earR.rotation.z = 0.18 - earBounce;
+            dog.headGroup.rotation.x = Math.sin(animPhase * 2) * 0.04 * animBlend;
+
+            // Cute pink tongue peeks out & pants slightly when running
+            if (dog.tongue) {
+                const tongueShow = Math.max(0.25, animBlend);
+                dog.tongue.scale.set(0.9, 1.2 * tongueShow, 0.45);
+                dog.tongue.position.y = -0.20 - animBlend * 0.05 + Math.sin(elapsed * 14) * 0.015 * animBlend;
+            }
+        }
+
+        const mmCanvas = document.getElementById('minimap'), mmCtx = mmCanvas.getContext('2d');
+        function drawMinimap() {
+            const w = mmCanvas.width, h = mmCanvas.height;
+            mmCtx.clearRect(0, 0, w, h); mmCtx.fillStyle = 'rgba(15,23,42,0.85)'; mmCtx.fillRect(0, 0, w, h);
+            const toMM = (wx, wz) => [w / 2 + wx * 0.45, h / 2 + wz * 0.45];
+            ZONES.forEach(z => { const [mx, my] = toMM(z.cx, z.cz); mmCtx.fillStyle = '#' + z.ground.getHexString(); mmCtx.globalAlpha = 0.55; mmCtx.beginPath(); mmCtx.arc(mx, my, z.r * 0.42, 0, Math.PI * 2); mmCtx.fill(); });
+            mmCtx.globalAlpha = 1;
+            const [bx, by] = toMM(bedPos.x, bedPos.z); mmCtx.fillStyle = '#f97316'; mmCtx.beginPath(); mmCtx.arc(bx, by, 3.8, 0, Math.PI * 2); mmCtx.fill();
+            treats.forEach(tr => { if (!tr.collected) { const [x, y] = toMM(tr.x, tr.z); mmCtx.fillStyle = '#4ade80'; mmCtx.fillRect(x - 1.5, y - 1.5, 3, 3); } });
+            toys.forEach(t => { if (!t.collected) { const [tx, ty] = toMM(t.x, t.z); mmCtx.fillStyle = '#fde047'; mmCtx.beginPath(); mmCtx.arc(tx, ty, 3.2, 0, Math.PI * 2); mmCtx.fill(); } });
+            friends.forEach(f => { if (!f.joined) { const [fx, fy] = toMM(f.dog.group.position.x, f.dog.group.position.z); mmCtx.fillStyle = '#38bdf8'; mmCtx.beginPath(); mmCtx.arc(fx, fy, 3.2, 0, Math.PI * 2); mmCtx.fill(); } });
+            guards.forEach(gd => { const [gx, gy] = toMM(gd.group.position.x, gd.group.position.z); mmCtx.fillStyle = '#ef4444'; mmCtx.beginPath(); mmCtx.arc(gx, gy, 3.2, 0, Math.PI * 2); mmCtx.fill(); });
+            const [px, py] = toMM(player.group.position.x, player.group.position.z); mmCtx.fillStyle = '#ffffff'; mmCtx.beginPath(); mmCtx.arc(px, py, 4.2, 0, Math.PI * 2); mmCtx.fill();
+        }
+
+        // ============================================================
+        // 11. MAIN GAME LOOP
+        // ============================================================
+        window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+        const clock = new THREE.Clock();
+        const targetFogColor = new THREE.Color(0x38bdf8);
+        const daySkyColor = new THREE.Color(0x38bdf8);
+        const sunsetSkyColor = new THREE.Color(0xe85d24);
+        const nightSkyColor = new THREE.Color(0x0b1126);
+        const activeSkyColor = new THREE.Color(0x38bdf8);
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05), elapsed = clock.elapsedTime;
+            clouds.forEach(c => { c.mesh.position.x += c.speed * dt; if (c.mesh.position.x > 165) c.mesh.position.x = -165; });
+
+            // Balanced Day / Sunset / Night Cycle with rich high-contrast lighting
+            const cycle = ((elapsed * 0.022) + 0.55) % (Math.PI * 2), sunHeight = Math.sin(cycle);
+            sunLight.position.set(Math.cos(cycle) * 115, Math.max(14, sunHeight * 105 + 18), 55);
+            sunMesh.position.copy(sunLight.position).multiplyScalar(1.9);
+
+            const daylight = Math.max(0, Math.min(1, (sunHeight + 0.25) / 0.85));
+            const nightFactor = 1 - daylight;
+            sunLight.intensity = 0.25 + daylight * 1.0; // Max 1.25 at peak day
+            hemiLight.intensity = 0.16 + daylight * 0.26; // Max 0.42 at peak day for deep sculpted shadows
+            nightLights.forEach(nl => {
+                if (nl.type === 'lamp') { nl.light.intensity = nightFactor * 2.4; nl.mat.emissiveIntensity = 0.2 + nightFactor * 1.1; }
+                else nl.mat.emissiveIntensity = nl.day + (nl.night - nl.day) * nightFactor;
+            });
+            const timeBadge = document.getElementById('time-badge');
+            timeBadge.textContent = sunHeight > 0.3 ? '☀️ กลางวัน' : (sunHeight > -0.1 ? '🌅 ยามเย็น' : '🌙 กลางคืน');
+
+            toys.forEach((t, i) => { if (!t.collected) { t.group.position.y = t.baseY + Math.sin(elapsed * 3 + i) * 0.22; t.mesh.rotation.y += dt * 1.6; } });
+            treats.forEach((tr, i) => { if (!tr.collected) { tr.group.position.y = tr.baseY + Math.sin(elapsed * 3.5 + i) * 0.14; tr.group.rotation.y += dt * 1.8; } });
+            water.position.y = -0.22 + Math.sin(elapsed * 2.2) * 0.04;
+            cars.forEach(car => {
+                car.angle += car.speed * dt;
+                car.group.position.set(92 + Math.cos(car.angle) * car.radius, 0, Math.sin(car.angle) * car.radius);
+                car.group.rotation.y = -car.angle + (car.speed > 0 ? 0 : Math.PI);
+            });
+            caveWaveRadius = (caveWaveRadius + dt * 9.5) % 19;
+            caveWave.scale.setScalar(0.5 + caveWaveRadius);
+            caveWave.material.opacity = Math.max(0, 1 - caveWaveRadius / 19) * 0.85;
+            if (caveWaveRadius < 1.0) caveWaveHitLock = false;
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i]; p.life -= dt; p.mesh.position.y += p.vy; p.mesh.material.opacity = Math.max(0, p.life * 1.5); p.mesh.scale.multiplyScalar(1.02);
+                if (p.life <= 0) { scene.remove(p.mesh); particles.splice(i, 1); }
+            }
+            if (barkTimer > 0) { barkTimer = Math.max(0, barkTimer - dt * 1.15); barkRing.scale.setScalar(1 + (1 - barkTimer) * (hasBonus('Harleigh') ? 24 : 17)); barkRing.material.opacity = barkTimer * 0.72; }
+            if (scentTimer > 0 && scentTarget) {
+                scentTimer -= dt; scentArrow.material.opacity = Math.min(0.92, scentTimer);
+                const dir = new THREE.Vector3().subVectors(scentTarget, player.group.position); dir.y = 0; dir.normalize();
+                scentArrow.position.set(player.group.position.x + dir.x * 2.2, player.group.position.y + 1.85, player.group.position.z + dir.z * 2.2);
+                scentArrow.lookAt(scentTarget.x, player.group.position.y + 1.85, scentTarget.z);
+            } else scentArrow.material.opacity = 0;
+
+            if (!gameStarted) {
+                const a = elapsed * 0.16;
+                camera.position.set(Math.sin(a) * 26, 11.5, Math.cos(a) * 26 + 4); camera.lookAt(0, 1.8, 4);
+                applyDogAnimation(player, 0, 0, elapsed, false);
+                renderer.render(scene, camera); return;
+            }
+            if (gameEnded || gameOver) {
+                const a = elapsed * 0.35, focus = gameEnded ? bedPos : player.group.position;
+                camera.position.set(focus.x + Math.sin(a) * 10, focus.y + 6.5, focus.z + Math.cos(a) * 10); camera.lookAt(focus.x, focus.y + 0.8, focus.z);
+                renderer.render(scene, camera); return;
+            }
+
+            const sec = Math.floor((performance.now() - startTime) / 1000);
+            document.getElementById('timer-display').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+            if (barkCooldown > 0) barkCooldown = Math.max(0, barkCooldown - dt);
+            if (invulnTimer > 0) { invulnTimer = Math.max(0, invulnTimer - dt); player.bodyPivot.visible = Math.floor(invulnTimer * 14) % 2 === 0; }
+            else player.bodyPivot.visible = true;
+
+            const rawGroundY = getTerrainHeight(player.group.position.x, player.group.position.z);
+            const supportY = getSupportHeight(player.group.position.x, player.group.position.z, player.group.position.y);
+            const inWater = supportY < -0.35 && player.group.position.y <= -0.15;
+            let inMud = false;
+            for (const m of mudPits) { if (Math.hypot(player.group.position.x - m.x, player.group.position.z - m.z) < m.r && player.group.position.y <= rawGroundY + 0.3) { inMud = true; break; } }
+
+            let ix = joyX, iz = joyY;
+            if (keys['w'] || keys['arrowup']) iz -= 1;
+            if (keys['s'] || keys['arrowdown']) iz += 1;
+            if (keys['a'] || keys['arrowleft']) ix -= 1;
+            if (keys['d'] || keys['arrowright']) ix += 1;
+            const isMoving = Math.hypot(ix, iz) > 0.08, wantsRun = !!(keys['shift'] || mobileRun);
+            const isRunning = wantsRun && isMoving && stamina > 3 && !inMud && !inWater;
+            let speed = (isRunning ? 0.34 : 0.19) * (hasBonus('Harvard') ? 1.15 : 1.0);
+            if (inMud) speed *= 0.48; if (inWater) speed *= 0.56;
+
+            if (isRunning) stamina = Math.max(0, stamina - 26 * dt);
+            else if (inWater && isMoving) stamina = Math.max(0, stamina - 16 * dt);
+            else stamina = Math.min(100, stamina + ((hasBonus('Harper') ? 22 : 16) * (isMoving ? 0.65 : 1.15)) * dt);
+            updateHUDStats();
+
+            if (isMoving) {
+                const len = Math.hypot(ix, iz); ix /= len; iz /= len;
+                const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+                const wx = ix * cos + iz * sin, wz = -ix * sin + iz * cos;
+                player.group.position.x += wx * speed * (dt * 60); player.group.position.z += wz * speed * (dt * 60);
+                player.group.rotation.y = lerpAngle(player.group.rotation.y, Math.atan2(wx, wz), 1 - Math.exp(-14 * dt));
+                stepTimer += dt;
+                if ((isGrounded || inWater) && stepTimer > (isRunning ? 0.18 : 0.32)) {
+                    sfx.playStep(isRunning, currentZoneId, inWater);
+                    spawnParticle(player.group.position.x, player.group.position.y, player.group.position.z, inWater ? 0x7dd3fc : (inMud ? 0x4a2c16 : 0xd6d3d1));
+                    stepTimer = 0;
+                }
+            }
+            if (Math.abs(knockVx) > 0.005 || Math.abs(knockVz) > 0.005) {
+                player.group.position.x += knockVx * (dt * 60); player.group.position.z += knockVz * (dt * 60);
+                knockVx *= 0.85; knockVz *= 0.85;
+            }
+            resolveHorizontalCollisions(player.group.position, player.group.position.y);
+
+            const floorY = inWater ? -0.58 : getSupportHeight(player.group.position.x, player.group.position.z, player.group.position.y);
+            if (!isGrounded || player.group.position.y > floorY + 0.06) {
+                isGrounded = false; player.group.position.y += velY * (dt * 60); velY -= 0.017 * (dt * 60);
+                if (player.group.position.y <= floorY) { player.group.position.y = floorY; isGrounded = true; velY = 0; sfx.playLand(); }
+            } else { player.group.position.y += (floorY - player.group.position.y) * (1 - Math.exp(-14 * dt)); isGrounded = true; }
+
+            // Incremental leg animation for player
+            const targetPlayerBlend = isMoving ? 1 : 0;
+            playerAnimBlend += (targetPlayerBlend - playerAnimBlend) * (1 - Math.exp(-12 * dt));
+            if (isMoving) playerAnimPhase += dt * (isRunning ? 16 : 10);
+            applyDogAnimation(player, playerAnimPhase, playerAnimBlend, elapsed, inWater);
+            player.collarLight.intensity = (currentZoneId === 'cave' ? 1.8 : nightFactor * 1.5);
+
+            cars.forEach(car => { if (player.group.position.distanceTo(car.group.position) < 2.25 && player.group.position.y < 1.5) { sfx.playHonk(); damagePlayer(car.group.position, 'ถูกรถในเมืองชน!'); } });
+            if (currentZoneId === 'cave' && !caveWaveHitLock) {
+                const distWave = Math.hypot(player.group.position.x, player.group.position.z - 92), waveR = 0.5 + caveWaveRadius;
+                if (Math.abs(distWave - waveR) < 1.0 && player.group.position.y < 0.75) { caveWaveHitLock = true; damagePlayer(new THREE.Vector3(0, 0, 92), 'โดนคลื่นพลังคริสตัล! (กระโดดข้ามได้)'); }
+            }
+
+            let anyChasing = false;
+            guards.forEach(gd => {
+                const toPlayer = new THREE.Vector3().subVectors(player.group.position, gd.group.position);
+                const distP = Math.hypot(toPlayer.x, toPlayer.z);
+                const forward = new THREE.Vector3(Math.sin(gd.group.rotation.y), 0, Math.cos(gd.group.rotation.y));
+                const dirFlat = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
+                if ((distP < 10.5 && forward.dot(dirFlat) > 0.82 && player.group.position.y < 1.8) || distP < 3.2) {
+                    if (gd.state !== 'chase') sfx.playAlert();
+                    gd.state = 'chase'; gd.chaseTimer = 4.2;
+                }
+                if (gd.state === 'chase') {
+                    anyChasing = true; gd.coneMat.color.setHex(0xef4444); gd.coneMat.opacity = 0.36; gd.chaseTimer -= dt;
+                    if (distP > 1.3) {
+                        const chaseSpd = gd.baseSpeed * 1.48 * (dt * 60);
+                        gd.group.position.x += dirFlat.x * chaseSpd; gd.group.position.z += dirFlat.z * chaseSpd;
+                        gd.group.rotation.y = lerpAngle(gd.group.rotation.y, Math.atan2(dirFlat.x, dirFlat.z), 0.16);
+                    }
+                    if (distP < 1.75 && player.group.position.y < 1.6) { damagePlayer(gd.group.position, `ถูก ${gd.name} จับได้!`); gd.state = 'patrol'; gd.chaseTimer = 0; }
+                    if (gd.chaseTimer <= 0 || distP > 24) gd.state = 'patrol';
+                } else {
+                    gd.coneMat.color.setHex(0xf59e0b); gd.coneMat.opacity = 0.22;
+                    const wp = gd.waypoints[gd.wpIndex], dx = wp.x - gd.group.position.x, dz = wp.z - gd.group.position.z, dWp = Math.hypot(dx, dz);
+                    if (dWp < 1.0) gd.wpIndex = (gd.wpIndex + 1) % gd.waypoints.length;
+                    else {
+                        const spd = gd.baseSpeed * (dt * 60);
+                        gd.group.position.x += (dx / dWp) * spd; gd.group.position.z += (dz / dWp) * spd;
+                        gd.group.rotation.y = lerpAngle(gd.group.rotation.y, Math.atan2(dx, dz), 0.1);
+                    }
+                }
+                gd.group.position.y = getTerrainHeight(gd.group.position.x, gd.group.position.z);
+            });
+            document.getElementById('danger-banner').classList.toggle('hidden', !anyChasing);
+
+            // ============================================================
+            // SMOOTH ANTI-JITTER FRIEND FOLLOW AI (Smoothstep + Spring Damping)
+            // ============================================================
+            let leaderPos = player.group.position;
+            const maxFriendSpeed = 0.34;
+            const velDamp = 1 - Math.exp(-8 * dt);
+            const rotDamp = 1 - Math.exp(-10 * dt);
+            const yDamp = 1 - Math.exp(-10 * dt);
+
+            friends.forEach((f, idx) => {
+                if (!f.joined) {
+                    applyDogAnimation(f.dog, f.animPhase, 0, elapsed, false);
+                    if (player.group.position.distanceTo(f.dog.group.position) < 4.2) {
+                        f.joined = true; joinedList.push(f.name); updatePackUI(); sfx.playFriendJoin();
+                        showToast(`เย้! ${f.name} เข้าร่วมฝูงแล้ว (${f.bonus}) 🐶`);
+                    }
+                } else {
+                    const dx = leaderPos.x - f.dog.group.position.x;
+                    const dz = leaderPos.z - f.dog.group.position.z;
+                    const dist = Math.hypot(dx, dz) || 0.001;
+
+                    // Continuous smoothstep ramp from dist 2.6 to 5.5 (zero snapping)
+                    const t = Math.max(0, Math.min(1, (dist - 2.6) / (5.5 - 2.6)));
+                    const smoothT = t * t * (3 - 2 * t);
+                    const targetSpeed = smoothT * maxFriendSpeed;
+
+                    let desiredVx = (dx / dist) * targetSpeed;
+                    let desiredVz = (dz / dist) * targetSpeed;
+
+                    // Gentle separation from other joined friends
+                    friends.forEach((other, oIdx) => {
+                        if (oIdx !== idx && other.joined) {
+                            const sx = f.dog.group.position.x - other.dog.group.position.x;
+                            const sz = f.dog.group.position.z - other.dog.group.position.z;
+                            const sDist = Math.hypot(sx, sz);
+                            if (sDist > 0.01 && sDist < 2.3) {
+                                const push = (2.3 - sDist) * 0.045;
+                                desiredVx += (sx / sDist) * push;
+                                desiredVz += (sz / sDist) * push;
+                            }
+                        }
+                    });
+
+                    // Frame-rate independent exponential spring damping
+                    f.vx += (desiredVx - f.vx) * velDamp;
+                    f.vz += (desiredVz - f.vz) * velDamp;
+
+                    f.dog.group.position.x += f.vx * (dt * 60);
+                    f.dog.group.position.z += f.vz * (dt * 60);
+                    resolveHorizontalCollisions(f.dog.group.position, f.dog.group.position.y, 0.58);
+
+                    const targetY = Math.max(-0.5, getSupportHeight(f.dog.group.position.x, f.dog.group.position.z, f.dog.group.position.y + 0.45));
+                    f.dog.group.position.y += (targetY - f.dog.group.position.y) * yDamp;
+
+                    const actualSpd = Math.hypot(f.vx, f.vz);
+                    if (actualSpd > 0.012) {
+                        f.smoothRotY = lerpAngle(f.smoothRotY, Math.atan2(f.vx, f.vz), rotDamp);
+                        f.dog.group.rotation.y = f.smoothRotY;
+                    }
+
+                    // Continuous leg frequency & walkBlend tied directly to actual velocity
+                    const speedRatio = Math.min(1, actualSpd / maxFriendSpeed);
+                    f.animPhase += dt * (7 + speedRatio * 10) * Math.min(1, actualSpd / 0.04);
+                    const targetBlend = Math.min(1, actualSpd / 0.09);
+                    f.animBlend += (targetBlend - f.animBlend) * velDamp;
+
+                    applyDogAnimation(f.dog, f.animPhase, f.animBlend, elapsed, targetY < -0.3);
+                    leaderPos = f.dog.group.position;
+                }
+            });
+
+            toys.forEach(t => {
+                if (!t.collected && player.group.position.distanceTo(t.group.position) < 2.6) {
+                    t.collected = true; t.group.visible = false; collectedCount++;
+                    document.getElementById('toy-count').textContent = collectedCount; sfx.playToyCollect();
+                    if (collectedCount === 5 && joinedList.length === 4) showToast('ครบทั้งของเล่นและเพื่อนแล้ว! กลับมานอนที่ที่นอน Harmon กัน 💤');
+                    else if (collectedCount === 5) showToast('ของเล่นครบ 5 ชิ้นแล้ว! อย่าลืมช่วยเพื่อนให้ครบ 4 ตัวก่อนกลับบ้านนะ 🐶');
+                    else showToast(`เก็บ "${t.name}" ได้แล้ว! (${collectedCount}/5)`);
+                }
+            });
+
+            treats.forEach(tr => {
+                if (!tr.collected && player.group.position.distanceTo(tr.group.position) < 2.2) {
+                    tr.collected = true; tr.group.visible = false; treatsCollected++;
+                    stamina = Math.min(100, stamina + 45);
+                    let healed = false; if (hearts < maxHearts) { hearts++; healed = true; }
+                    sfx.playTreat(); updateHUDStats();
+                    showToast(healed ? '🦴 กินขนมกระดูก! ฟื้น +1 หัวใจ และ Stamina' : '🦴 กินขนมกระดูก! ฟื้นพลัง Stamina +45%');
+                }
+            });
+
+            let nearestZone = ZONES[0], minZD = Infinity;
+            ZONES.forEach(z => { const zd = Math.hypot(player.group.position.x - z.cx, player.group.position.z - z.cz); if (zd < minZD) { minZD = zd; nearestZone = z; } });
+            if (nearestZone.id !== currentZoneId) {
+                currentZoneId = nearestZone.id;
+                document.getElementById('zone-name').textContent = nearestZone.name;
+                document.getElementById('zone-icon').textContent = nearestZone.icon;
+            }
+
+            if (sunHeight > 0.15) activeSkyColor.copy(daySkyColor);
+            else if (sunHeight > -0.15) activeSkyColor.copy(sunsetSkyColor).lerp(daySkyColor, (sunHeight + 0.15) / 0.3);
+            else activeSkyColor.copy(nightSkyColor);
+
+            targetFogColor.copy(nearestZone.fog).lerp(nightSkyColor, nearestZone.id === 'cave' ? 0.35 : nightFactor * 0.78);
+            scene.fog.color.lerp(targetFogColor, 0.04);
+            scene.fog.density += (nearestZone.fogDensity - scene.fog.density) * 0.04;
+            scene.background.lerp(nearestZone.id === 'cave' ? targetFogColor : activeSkyColor, 0.04);
+
+            const promptEl = document.getElementById('context-prompt');
+            if (player.group.position.distanceTo(bedPos) < 5.5 && collectedCount >= 5 && joinedList.length >= 4) {
+                activeAction = 'sleep'; promptEl.textContent = 'กด E หรือแตะเพื่อกลับมานอนที่นอน 💤'; promptEl.classList.remove('hidden');
+            } else { activeAction = null; promptEl.classList.add('hidden'); }
+
+            const camDist = camMode === 0 ? 11.2 : camMode === 1 ? 17.5 : 6.8;
+            const targetCamPos = new THREE.Vector3(
+                player.group.position.x + Math.sin(camYaw) * camDist * Math.cos(camPitch),
+                Math.max(getTerrainHeight(player.group.position.x, player.group.position.z) + 1.4, player.group.position.y + 2.2 + Math.sin(camPitch) * camDist),
+                player.group.position.z + Math.cos(camYaw) * camDist * Math.cos(camPitch)
+            );
+            camera.position.lerp(targetCamPos, 0.12);
+            camera.lookAt(player.group.position.x, player.group.position.y + 1.5, player.group.position.z);
+            drawMinimap();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            animate();
+        };
+    </script>
+</body>
+</html>
